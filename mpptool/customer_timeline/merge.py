@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .fields import Column, empty_for_summary, highlight_color
+from .fields import Column, done_status, empty_for_summary, highlight_color
 
 REL_SHORT = {"FINISH_START": "FS", "START_START": "SS", "FINISH_FINISH": "FF", "START_FINISH": "SF"}
 
@@ -311,6 +311,8 @@ def cell_value(mt: MasterTask, col: Column, id_map: dict):
         return str(t.getName()) if t.getName() is not None else ""
 
     v = t.get(m.TaskField.valueOf(f))
+    if empty_for_summary(col):  # task status: erledigt (100 %) -> open wird closed
+        v = done_status(v, percent_complete(t)) or v
     if f.startswith("FLAG"):
         return bool(v) if v is not None else False
     if v is None:
@@ -319,6 +321,67 @@ def cell_value(mt: MasterTask, col: Column, id_map: dict):
             or f.startswith(("DATE", "START", "FINISH", "BASELINE_START", "BASELINE_FINISH")):
         return _to_py_datetime(v)
     return str(v)
+
+
+def percent_complete(task) -> float | None:
+    pc = task.getPercentageComplete()
+    return float(pc.doubleValue()) if pc is not None else None
+
+
+@dataclass
+class SourceChange:
+    """Änderung an einem Vorgang einer Eingabedatei (für echte Unterprojekte, ADR-004)."""
+    unique_id: int
+    task_id: int | None
+    name: str
+    field: str | None = None      # MS-Project-Feldname, z. B. "Text4"
+    value: str | None = None      # neuer Wert ("" = leeren)
+    old_value: str | None = None
+    color: tuple | None = None    # RGB für Zelle Vorgangsname (Spalte task-ID)
+
+
+def subproject_order(sources: list[SourceProject]):
+    """Einfügereihenfolge der Unterprojekte: [(Pfad, Suffix)] sortiert nach Dateisuffix.
+
+    Dateien, die bereits als Unterprojekt in einer anderen Eingabedatei stecken, werden nicht
+    zusätzlich eingefügt (sonst doppelt). Zweiter Rückgabewert: [(Datei, enthaltende Datei)].
+    """
+    from .project_number import file_suffixes
+    suffixes = file_suffixes(sources)
+    names = _input_names([s.path for s in sources])
+    nested = []
+    for src in sources:
+        for t in src.project.getTasks():
+            if t.getSubprojectFile() and is_duplicate_subproject(t, names):
+                nested.append((_subproject_name(t), src.path.name))
+    nested_names = {n for n, _ in nested}
+    order = sorted((s for s in sources if s.path.name.lower() not in nested_names),
+                   key=lambda s: suffixes[id(s)])
+    return [(s.path, suffixes[id(s)]) for s in order], nested
+
+
+def source_changes(result: "MergeResult") -> dict[Path, list[SourceChange]]:
+    """Was in den Eingabedateien geändert werden muss, damit der Master (mit verknüpften
+    Unterprojekten) die Regeln erfüllt: task status leeren/schließen, Farbmarkierung."""
+    from .fields import ms_field_name
+    status_cols = [c for c in result.columns if empty_for_summary(c)]
+    m = mpxj_pkg()
+    out: dict[Path, list[SourceChange]] = {}
+    for mt in result.tasks:
+        t = mt.task
+        if t is None:
+            continue
+        ch = SourceChange(int(t.getUniqueID()), int(t.getID()) if t.getID() is not None else None,
+                          str(t.getName() or ""), color=mt.highlight)
+        for col in status_cols:
+            raw = t.get(m.TaskField.valueOf(col.data_field))
+            raw = str(raw) if raw is not None else None
+            new = "" if mt.is_summary else (done_status(raw, percent_complete(t)) or raw)
+            if (new or "") != (raw or ""):
+                ch.field, ch.value, ch.old_value = ms_field_name(col.data_field), new, raw
+        if ch.field or ch.color:
+            out.setdefault(mt.source.path, []).append(ch)
+    return out
 
 
 # ------------------------------------------------------------------ Zusammenführen

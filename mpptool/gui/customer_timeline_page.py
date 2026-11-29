@@ -108,6 +108,11 @@ class CustomerTimelinePage(QWidget):
         self.lbl_check = QLabel()
         row.addWidget(self.lbl_check)
         lay_in.addLayout(row)
+        note = QLabel("ℹ Die Dateien werden als <b>verknüpfte Unterprojekte</b> eingefügt. Die Regeln "
+                      "(task status, Farben) werden dazu <b>in den Eingabedateien gespeichert</b>; vorher "
+                      "legt das Tool eine Sicherung im Ausgabeordner an.")
+        note.setWordWrap(True)
+        lay_in.addWidget(note)
         root.addWidget(box_in, stretch=2)
 
         # 2. Ausgabe und Template

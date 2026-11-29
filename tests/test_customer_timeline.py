@@ -15,6 +15,11 @@ from mpptool.customer_timeline.fields import TemplateError
 from mpptool.customer_timeline.merge import mpxj_pkg, read_project
 
 
+def m_num(v):
+    from java.lang import Double
+    return Double(float(v))
+
+
 def _make_project(path: Path, prefix: str, subproject_file: str | None = None):
     m = mpxj_pkg()
     from org.mpxj.mspdi import MSPDIWriter
@@ -36,7 +41,8 @@ def _make_project(path: Path, prefix: str, subproject_file: str | None = None):
         t.set(m.TaskField.TEXT8, f"Machine-{prefix}")
         t.set(m.TaskField.TEXT21, "2618946")
         t.set(m.TaskField.TEXT22, f"40{i}")
-        t.set(m.TaskField.TEXT4, "open" if i else "closed")
+        t.set(m.TaskField.TEXT4, ["closed", "open", "open overdue"][i])
+        t.setPercentageComplete(m_num(100 if i == 1 else 0))  # Task 1: erledigt, aber noch "open"
         t.set(m.TaskField.FLAG1, i == 0)
         t.set(m.TaskField.TEXT10, f"comment {prefix}{i}")
         tasks.append(t)
@@ -93,7 +99,7 @@ def test_merge_ids_relations_and_subproject_dedupe(files):
     assert t2["predecessor"] == f"{t1['Nr.']}SS+2d"
     assert t1["machinery group"] == "MultiUSE" and t1["machine"] == "Machine-A"
     assert t1["SAP-Nr."] == "2618946" and t1["SAP net.nr"] == "401"
-    assert t1["task status"] == "open" and kickoff_a["customer plan"] is True
+    assert t1["task status"] == "closed" and kickoff_a["customer plan"] is True  # 100 % -> closed
     assert t1["comment"] == "comment A1" and kickoff_a["ressources"] == "RES_A"
     assert rows[1]["PSP-Code"] == "1" and t1["PSP-Code"] == "1.1.2"
 
@@ -242,3 +248,105 @@ def test_summary_tasks_have_no_task_status(files, tmp_path):
     assert ws.cell(3, col).value in (None, "")  # Zeile 0
     names = {r[cols[name_col - 1].title]: r for r in res.rows}
     assert names["A Milestones"]["_summary"] and names["A Milestones"][status.title] in (None, "")
+
+
+def test_done_status_rule():
+    from mpptool.customer_timeline.fields import done_status
+    assert done_status("open", 100) == "closed"
+    assert done_status("Open Overdue", 100.0) == "closed overdue"
+    assert done_status("open", 99) is None and done_status("open revised", 100) is None
+    assert done_status("closed", 100) is None and done_status(None, 100) is None
+
+
+def test_status_closed_when_complete_and_source_changes(files):
+    from mpptool.customer_timeline.merge import source_changes, subproject_order
+    cols, _ = load_template_columns()
+    srcs = read_projects(files)
+    res = merge(srcs, cols)
+    by_name = {r["task-ID"]: r for r in res.rows}
+    assert by_name["A-Task 1"]["task status"] == "closed"          # 100 % + open
+    assert by_name["A-Task 2"]["task status"] == "open overdue"    # 0 % bleibt
+    assert by_name["A Milestones"]["task status"] in (None, "")
+    ch = {p.name: {c.name: c for c in v} for p, v in source_changes(res).items()}
+    a = ch["PR_1234567_01.xml"]
+    assert (a["A-Task 1"].field, a["A-Task 1"].old_value, a["A-Task 1"].value) == ("Text4", "open", "closed")
+    assert a["A Milestones"].value == "" and a["A Milestones"].old_value == "in progress"
+    assert "A-Task 2" not in a                                     # nichts zu ändern
+    order, nested = subproject_order(srcs)
+    # _02 steckt als Unterprojekt in _01 -> nicht zusätzlich oben einfügen
+    assert [p.name for p, _ in order] == ["PR_1234567_01.xml"] and nested == [("pr_1234567_02.xml", "PR_1234567_01.xml")]
+
+
+def test_master_with_subprojects_com_flow(tmp_path, monkeypatch):
+    """COM-Ablauf gegen ein Fake-MS-Project: Sicherung, Änderungen je Datei, Unterprojekte, PSP = Suffix."""
+    from mpptool.customer_timeline import mpp_writer
+    from mpptool.customer_timeline.merge import SourceChange
+    calls = []
+
+    class Task:
+        def __init__(self, uid, tid=1, name="t", wbs="1"):
+            self.UniqueID, self.ID, self.Name, self.WBS, self.fields = uid, tid, name, wbs, {}
+        def SetField(self, fid, v): self.fields[fid] = v; calls.append(("SetField", self.UniqueID, fid, v))
+        def Delete(self): calls.append(("Delete", self.Name))
+
+    class Tasks:
+        def __init__(self, items): self.items = items
+        @property
+        def Count(self): return len(self.items)
+        def __call__(self, i): return self.items[i - 1]
+        def UniqueID(self, uid): return next(t for t in self.items if t.UniqueID == uid)
+
+    class Sub:
+        def __init__(self, path, n): self.Path, self.InsertedProjectSummary = str(path), Task(0, name=Path(path).stem, wbs=str(n))
+
+    class Subs:
+        def __init__(self): self.items = []
+        @property
+        def Count(self): return len(self.items)
+        def __call__(self, i): return self.items[i - 1]
+
+    class Proj:
+        def __init__(self, full): self.FullName, self.Tasks, self.Subprojects = full, Tasks([Task(7, 3, "x"), Task(1, 1, "ph")]), Subs()
+        ProjectSummaryTask = Task(0)
+        def Activate(self): pass
+
+    class App:
+        DisplayAlerts, Visible = True, False
+        def __init__(self): self.Projects, self.ActiveProject = Tasks([]), None
+        def FileOpenEx(self, name, ro=False): self.ActiveProject = Proj(name); calls.append(("open", Path(name).name, ro))
+        def FileSaveAs(self, name, fmt): self.ActiveProject.FullName = name; calls.append(("saveas", Path(name).name))
+        def FileSave(self): calls.append(("save", Path(self.ActiveProject.FullName).name))
+        def FileCloseEx(self, s): calls.append(("close",))
+        def FieldNameToFieldConstant(self, name, t): return {"Text4": 188743734}[name]
+        def SelectRow(self, Row, RowRelative): calls.append(("row", Row))
+        def ConsolidateProjects(self, Filenames, NewWindow, AttachToSources, HideSubtasks):
+            assert NewWindow is False and AttachToSources is True
+            subs = self.ActiveProject.Subprojects
+            subs.items.append(Sub(Filenames, subs.Count + 1))
+            calls.append(("insert", Path(Filenames).name))
+        def __getattr__(self, name):  # übrige Befehle (EditGoTo, Font32Ex, …) protokollieren
+            return lambda *a, **k: calls.append((name, k))
+
+    app = App()
+    import types, sys
+    fake_win32 = types.SimpleNamespace(client=types.SimpleNamespace(Dispatch=lambda n: app))
+    monkeypatch.setitem(sys.modules, "win32com", fake_win32)
+    monkeypatch.setitem(sys.modules, "win32com.client", fake_win32.client)
+    monkeypatch.setitem(sys.modules, "pythoncom", types.SimpleNamespace(CoInitialize=lambda: None, CoUninitialize=lambda: None))
+    monkeypatch.setattr(mpp_writer, "is_available", lambda: True)
+
+    f1, f5 = tmp_path / "PR_1_01.mpp", tmp_path / "PR_1_05.mpp"
+    f1.write_bytes(b"a"); f5.write_bytes(b"b")
+    changes = {f1: [SourceChange(7, 3, "x", field="Text4", value="closed", old_value="open", color=(146, 208, 80))]}
+    master, backup, notes = mpp_writer.write_master_with_subprojects(
+        tmp_path / "out" / "PR_1_MASTER.mpp", tmp_path / "tpl.mpp", [(f1, 1), (f5, 5)], changes,
+        "MASTER_customer-timeline", tmp_path / "out")
+    assert sorted(p.name for p in backup.iterdir()) == ["PR_1_01.mpp", "PR_1_05.mpp"]
+    assert ("SetField", 7, 188743734, "closed") in calls
+    assert any(c[0] == "Font32Ex" and c[1] == {"CellColor": 146 + 208 * 256 + 80 * 65536} for c in calls)
+    assert [c[1] for c in calls if c[0] == "insert"] == ["PR_1_01.mpp", "PR_1_05.mpp"]
+    assert [c[1] for c in calls if c[0] == "row"] == [1, 2]
+    # Quelle zuerst geändert und gespeichert, dann Master
+    order = [c for c in calls if c[0] in ("open", "save", "insert")]
+    assert order[0] == ("open", "PR_1_01.mpp", False) and order[1] == ("save", "PR_1_01.mpp")
+    assert not notes or all("PSP" not in n for n in notes)

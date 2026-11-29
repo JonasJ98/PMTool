@@ -48,8 +48,15 @@ Inhalt
 
 4. Feature: Master Customer Timeline
 ---------------------------------------------------------------------
-  Fasst mehrere .mpp-Dateien EINES Projekts zu einer Datei zusammen:
+  Fügt eine oder mehrere .mpp-Dateien EINES Projekts als verknüpfte
+  Unterprojekte in eine Master-Datei ein:
       PR_<Projektnummer>_MASTER_customer-timeline.mpp
+
+  WICHTIG: Die Regeln (Farben, task status) werden IN den Eingabedateien
+  gespeichert. Vorher legt das Tool automatisch eine Sicherung an:
+      <Ausgabeordner>\Sicherung_Eingabedateien_<Datum_Uhrzeit>
+  Für den Test daher am besten mit KOPIEN der Projektdateien arbeiten.
+  Die Eingabedateien dürfen während des Laufs nicht geöffnet sein.
 
   Bedienung
     1. "Dateien hinzufügen …" klicken (oder Dateien ins Feld ziehen) und
@@ -71,18 +78,23 @@ Inhalt
 
   Was das Ergebnis enthält
     - Zeile 0 "MASTER_customer-timeline"
-    - je Eingabedatei ein Block; PSP-Code = Dateisuffix
-      (_01 -> 1, _02 -> 2, _05 -> 5; darunter 5.1, 5.1.1 …)
+    - je Eingabedatei ein verknüpftes Unterprojekt; PSP-Code = Dateisuffix
+      (_01 -> 1, _02 -> 2, _05 -> 5). Steckt eine Datei bereits als
+      Unterprojekt in einer anderen (z. B. _05 in _03), wird sie nicht
+      zusätzlich eingefügt (Hinweis im Protokoll).
     - Spalten und Spaltentitel wie im Template (Tabelle "Eingabe")
     - Farben nur in der Spalte task-ID:
         grün  = Input/Output Milestones, Machine Milestones (nur unter
                 "Single Machines") – jeweils mit allen Unterpunkten
         ocker = Process Milestones – mit allen Unterpunkten
     - task status nur bei Einzelaufgaben; Sammelvorgänge bleiben leer
+    - Vorgang zu 100 % erledigt (Haken in Spalte "Indikatoren"):
+        open -> closed, open overdue -> closed overdue
     - Vorgänger/Nachfolger auf die neue Nummerierung umgestellt
 
   Ohne MS Project auf dem Rechner
-    Es entsteht PR_<Projektnummer>_MASTER_customer-timeline.xml.
+    Es entsteht PR_<Projektnummer>_MASTER_customer-timeline.xml (alle
+    Vorgänge als Kopie, keine Unterprojekte; Eingabedateien unverändert).
     Diese Datei in MS Project öffnen und als .mpp speichern.
 
   Fehlermeldungen
@@ -123,6 +135,10 @@ Inhalt
   Windows SmartScreen / Antivirus blockiert den Start
     Nicht umgehen – bitte melden (siehe 8.), mit Screenshot der Meldung.
 
+  Eingabedateien wiederherstellen
+    Die Originale liegen im Ordner Sicherung_Eingabedateien_<Datum_Uhrzeit>
+    im Ausgabeordner – einfach zurückkopieren.
+
   .mpp wird nicht erstellt, nur .xml
     MS Project ist nicht installiert oder konnte nicht gestartet werden.
     Die Meldung im Protokoll mitschicken.
@@ -149,6 +165,6 @@ Inhalt
     - ggf. Screenshot
 
   Besonders wichtig in diesem Test:
-    - Entsteht die .mpp mit MS Project korrekt (PSP-Codes, Farben,
-      Tabelle "Eingabe")?
+    - Entsteht die .mpp mit MS Project korrekt (Unterprojekte, PSP-Codes,
+      Farben, task status, Tabelle "Eingabe")?
     - Startet die Anwendung ohne Antivirus-/Endpoint-Meldung?

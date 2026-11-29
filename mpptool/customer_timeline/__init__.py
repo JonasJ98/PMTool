@@ -1,12 +1,11 @@
 """Master Customer Timeline – mehrere .mpp zu einer Master-Timeline im Template-Layout (ADR-002)."""
-import tempfile
 from pathlib import Path
 
 from .export import export_mspdi, export_xlsx
 from .fields import (Column, TEMPLATE_PATH, TemplateError, load_template_columns, mapping_from_template,
                      template_root_name)
-from .merge import MergeResult, merge, read_projects
-from .mpp_writer import MppWriteError, xml_to_mpp
+from .merge import MergeResult, merge, read_projects, source_changes, subproject_order
+from .mpp_writer import MppWriteError, write_master_with_subprojects
 from .mpp_writer import is_available as mpp_writer_available
 from .project_number import FileSuffixError, ProjectNumberError, check_project_numbers, output_basename
 
@@ -18,8 +17,10 @@ def run(inputs, out_dir=".", template=None, only_customer_plan=False, manual_sch
     1. Spalten (Feldname + Spaltentitel) aus der Template-.mpp lesen
     2. Eingabedateien lesen und Projektnummern prüfen (``ProjectNumberError`` bei projektfremder Datei)
     3. Zusammenführen
-    4. Ausgabe ``PR_<Projektnummer>_MASTER_customer-timeline.mpp`` (über MS Project); ``.xlsx`` optional.
-       Ohne MS Project auf dem Rechner bleibt stattdessen die ``.xml`` liegen (Hinweis in ``warnings``).
+    4. Ausgabe ``PR_<Projektnummer>_MASTER_customer-timeline.mpp`` über MS Project: Eingabedateien
+       werden gesichert, die Regeln IN den Eingabedateien angewendet und diese als verknüpfte
+       Unterprojekte eingefügt (ADR-004). ``.xlsx`` optional.
+       Ohne MS Project entsteht stattdessen eine ``.xml`` mit Kopie als Block (Hinweis in ``warnings``).
     """
     template = Path(template) if template else TEMPLATE_PATH
     columns, _ = load_template_columns(template)
@@ -38,34 +39,36 @@ def run(inputs, out_dir=".", template=None, only_customer_plan=False, manual_sch
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
 
-    id_title = next((c.title for c in columns if c.data_field == "ID"), None)
     if mpp:
         mpp_path, xml_target = out_dir / f"{base}.mpp", out_dir / f"{base}.xml"
         if mpp_writer_available():
-            with tempfile.TemporaryDirectory() as tmp:
-                xml_tmp = Path(tmp) / f"{base}.xml"
-                export_mspdi(result, xml_tmp, template_path=template, manual_scheduling=manual_scheduling)
-                wbs = {mt.master_id: mt.wbs for mt in result.tasks}
-                highlight = {}  # RGB -> [Nr.]
-                for r in result.rows:
-                    if r["_highlight"] and id_title:
-                        highlight.setdefault(r["_highlight"], []).append(r[id_title])
-                try:
-                    written.append(xml_to_mpp(xml_tmp, mpp_path, template, wbs=wbs, highlight=highlight))
-                except MppWriteError as exc:
-                    xml_target.write_bytes(xml_tmp.read_bytes())
+            changes = source_changes(result)
+            subprojects, nested = subproject_order(sources)
+            for name, parent in nested:
+                result.warnings.append(f"{name} ist bereits Unterprojekt von {parent} – wird nicht zusätzlich "
+                                       "oben eingefügt (keine Doppelung)")
+            try:
+                master, backup, notes = write_master_with_subprojects(
+                    mpp_path, template, subprojects, changes, template_root_name(template), out_dir)
+            except MppWriteError as exc:
+                export_mspdi(result, xml_target, template_path=template, manual_scheduling=manual_scheduling)
+                written.append(xml_target)
+                result.warnings.append(f"{exc} – stattdessen {xml_target.name} (Kopie als Block) geschrieben.")
+            else:
+                written.append(master)
+                n = sum(len(v) for v in changes.values())
+                result.warnings.append(f"Eingabedateien als Unterprojekte verknüpft; {n} Änderungen in den "
+                                       f"Eingabedateien gespeichert. Sicherung: {backup}")
+                result.warnings += notes
+                if keep_xml:
+                    export_mspdi(result, xml_target, template_path=template, manual_scheduling=manual_scheduling)
                     written.append(xml_target)
-                    result.warnings.append(f"{exc} – stattdessen {xml_target.name} geschrieben "
-                                           "(in MS Project öffnen und als .mpp speichern).")
-                else:
-                    if keep_xml:
-                        xml_target.write_bytes(xml_tmp.read_bytes())
-                        written.append(xml_target)
         else:
             export_mspdi(result, xml_target, template_path=template, manual_scheduling=manual_scheduling)
             written.append(xml_target)
             result.warnings.append(f"MS Project nicht verfügbar – {xml_target.name} statt {mpp_path.name} "
-                                   "geschrieben (in MS Project öffnen und als .mpp speichern).")
+                                   "geschrieben (Kopie als Block, keine Unterprojekte; in MS Project öffnen "
+                                   "und als .mpp speichern).")
     if xlsx:
         written.append(export_xlsx(result, out_dir / f"{base}.xlsx", include_source=include_source))
     return result, written
@@ -73,4 +76,4 @@ def run(inputs, out_dir=".", template=None, only_customer_plan=False, manual_sch
 
 __all__ = ["Column", "FileSuffixError", "TemplateError", "template_root_name", "TEMPLATE_PATH", "MergeResult", "MppWriteError", "ProjectNumberError",
            "check_project_numbers", "export_mspdi", "export_xlsx", "load_template_columns",
-           "mapping_from_template", "merge", "output_basename", "read_projects", "run", "xml_to_mpp"]
+           "mapping_from_template", "merge", "output_basename", "read_projects", "run", "source_changes", "write_master_with_subprojects"]

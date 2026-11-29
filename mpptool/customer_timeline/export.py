@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .fields import COMPUTED_FIELDS, TEMPLATE_PATH, empty_for_summary
-from .merge import MergeResult, mpxj_pkg, read_project
+from .fields import COMPUTED_FIELDS, TEMPLATE_PATH, done_status, empty_for_summary
+from .merge import MergeResult, mpxj_pkg, percent_complete, read_project
 
 # ------------------------------------------------------------------------- XLSX
 
@@ -181,6 +181,9 @@ def export_mspdi(result: MergeResult, path: str | Path, template_path: str | Pat
                 v = src.get(TF.valueOf(f))
             except Exception:  # noqa: BLE001
                 continue
+            if f in summary_blank and v is not None:  # erledigt (100 %): open -> closed
+                new = done_status(v, percent_complete(src))
+                v = new if new is not None else v
             if v is not None:
                 nt.set(TF.valueOf(f), v)
         if not mt.is_summary:

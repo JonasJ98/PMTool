@@ -145,6 +145,25 @@ def _norm_title(title: str) -> str:
     return re.sub(r"[\s_-]+", " ", (title or "").strip().lower())
 
 
+# Erledigte Vorgänge (Indikator-Haken = 100 % abgeschlossen): Status von "offen" auf "geschlossen".
+DONE_STATUS_MAP = {"open": "closed", "open overdue": "closed overdue"}
+
+
+def done_status(value, percent_complete) -> str | None:
+    """Neuer task status für einen erledigten Vorgang, sonst None (keine Änderung)."""
+    if value is None or percent_complete is None or float(percent_complete) < 100:
+        return None
+    return DONE_STATUS_MAP.get(_norm_title(str(value)))
+
+
+def ms_field_name(field: str) -> str:
+    """MPXJ-Feldname -> MS-Project-Feldname für COM (TEXT4 -> Text4, FLAG1 -> Flag1)."""
+    m = re.fullmatch(r"([A-Z_]+?)(\d+)", field)
+    if m:
+        return m.group(1).replace("_", " ").title().replace(" ", "") + m.group(2)
+    return field.replace("_", " ").title().replace(" ", "")
+
+
 def empty_for_summary(column: "Column") -> bool:
     """True, wenn die Spalte bei Sammelvorgängen leer bleiben muss (z. B. task status)."""
     wanted = {_norm_title(t) for t in SUMMARY_EMPTY_TITLES}

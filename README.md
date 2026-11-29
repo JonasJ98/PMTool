@@ -66,9 +66,15 @@ python -m mpptool.main customer-timeline -h          # alle Optionen (--xlsx, --
 - Spalten (Feldname + Spaltentitel) kommen aus der Tabelle „Eingabe“ des Templates
   `mpptool/customer_timeline/template/PR_xxxxxxx_MASTER_customer-timeline.mpp`.
 - Alle Eingabedateien müssen dieselbe Projektnummer haben, sonst Abbruch mit Liste der gelesenen Nummern.
-- Zeile 0 = `MASTER_customer-timeline`; je Datei ein Block, PSP-Code = Dateisuffix (`_05` → `5`).
-- Farbmarkierung nur in Spalte task-ID; task status nur bei Einzelaufgaben.
-- Die .mpp schreibt MS Project per COM (`pywin32`); ohne MS Project entsteht eine .xml mit Hinweis.
+- Zeile 0 = `MASTER_customer-timeline`; jede Eingabedatei wird als **verknüpftes MS-Project-Unterprojekt**
+  eingefügt (Reihenfolge und PSP-Code = Dateisuffix, `_05` → `5`). Steckt eine Eingabedatei schon als
+  Unterprojekt in einer anderen, wird sie nicht zusätzlich eingefügt.
+- Regeln (werden **in den Eingabedateien gespeichert**, vorher Sicherung unter
+  `<Ausgabeordner>\Sicherung_Eingabedateien_<Zeitstempel>`):
+  - Farbmarkierung nur in Spalte task-ID (Input/Output/Machine Milestones grün, Process Milestones ocker)
+  - task status nur bei Einzelaufgaben, Sammelvorgänge leer
+  - Vorgang zu 100 % erledigt (Haken in „Indikatoren“): `open` → `closed`, `open overdue` → `closed overdue`
+- Die .mpp erzeugt MS Project per COM (`pywin32`); ohne MS Project entsteht eine .xml (Kopie als Block).
 
 ## Aufbau
 

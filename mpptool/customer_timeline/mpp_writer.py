@@ -1,22 +1,29 @@
-"""MSPDI-XML -> .mpp über MS Project (COM-Automatisierung, nur Windows mit installiertem MS Project).
+"""Master-.mpp mit echten MS-Project-Unterprojekten (COM-Automatisierung, ADR-004).
 
-MPXJ kann .mpp lesen, aber nicht schreiben. Deshalb öffnet dieser Schritt die erzeugte
-XML in MS Project, speichert sie als .mpp und kopiert Tabelle(n) und Ansicht(en) aus der
-Template-.mpp per Organizer hinein – damit sieht die Ausgabe aus wie das Template
-(Tabelle "Eingabe" mit Spaltentiteln und Feldern).
+Nur Windows mit installiertem MS Project und pywin32. Ablauf:
 
-Konstanten laut Microsoft-Doku (Project VBA):
-    PjOrganizer: pjViews = 0, pjTables = 1
-    PjFileFormat: pjMPP = 0
+1. Eingabedateien sichern (Kopie in den Ausgabeordner) – sie werden im nächsten Schritt geändert.
+2. Jede Eingabedatei öffnen und die Regeln anwenden (Änderungen aus ``merge.source_changes``):
+   task status bei Sammelvorgängen leeren, erledigte Vorgänge (100 %) open -> closed /
+   open overdue -> closed overdue, Zelle Vorgangsname (Spalte task-ID) einfärben. Speichern.
+3. Template öffnen, als ``PR_<Nr>_MASTER_customer-timeline.mpp`` speichern, Platzhaltervorgang
+   entfernen, Zeile 0 (Projektsammelvorgang) = ``MASTER_customer-timeline``.
+4. Eingabedateien in Suffix-Reihenfolge als verknüpfte Unterprojekte einfügen
+   (``ConsolidateProjects`` mit ``AttachToSources=True``), PSP-Code der eingefügten Zeile = Suffix.
+5. Tabelle "Eingabe" anwenden, speichern.
+
+Konstanten laut Microsoft-Doku (Project VBA): PjFileFormat pjMPP = 0; PjSaveType pjDoNotSave = 0.
 """
 from __future__ import annotations
 
+import shutil
 import sys
+from datetime import datetime
 from pathlib import Path
 
-PJ_VIEWS = 0
-PJ_TABLES = 1
 PJ_MPP = 0
+PJ_DO_NOT_SAVE = 0
+PJ_TASK = 0  # PjFieldType für FieldNameToFieldConstant
 
 
 class MppWriteError(RuntimeError):
@@ -33,34 +40,140 @@ def is_available() -> bool:
     return True
 
 
-def _find_project(app, path: Path):
-    target = str(path.resolve()).lower()
-    for i in range(1, app.Projects.Count + 1):
-        p = app.Projects(i)
-        if str(p.FullName).lower() == target:
-            return p
-    return None
+def backup_inputs(paths, out_dir: Path) -> Path:
+    """Eingabedateien vor dem Ändern sichern: <Ausgabe>/Sicherung_Eingabedateien_<Zeitstempel>/."""
+    target = Path(out_dir) / f"Sicherung_Eingabedateien_{datetime.now():%Y-%m-%d_%H%M%S}"
+    target.mkdir(parents=True, exist_ok=False)
+    for p in paths:
+        shutil.copy2(p, target / Path(p).name)
+    return target
 
 
-def xml_to_mpp(xml_path: str | Path, mpp_path: str | Path, template_path: str | Path,
-               tables=("Eingabe",), views=("Gantt-Diagramm",), apply_view="Gantt-Diagramm",
-               apply_table="Eingabe", visible: bool = False, wbs: dict[int, str] | None = None,
-               highlight: dict[tuple, list[int]] | None = None) -> Path:
-    """XML in MS Project öffnen, als .mpp speichern, Tabellen/Ansichten aus dem Template übernehmen.
+def _rgb(color) -> int:
+    r, g, b = color
+    return r + g * 256 + b * 65536  # VBA-RGB als Long
 
-    ``wbs``: {Nr.: PSP-Code}. Wird nach dem Öffnen explizit gesetzt, damit MS Project die
-    PSP-Codes nicht nach Gliederungsposition neu nummeriert (Dateiblock = Dateisuffix).
-    ``highlight``: {RGB: [Nr.]} – Zelle Vorgangsname (Spalte task-ID) in dieser Farbe hinterlegen
-    (Input/Output Milestones grün, Process Milestones ocker, jeweils inkl. Untervorgänge).
+
+def apply_source_changes(app, path: Path, changes) -> list[str]:
+    """Regeln in einer Eingabedatei anwenden und speichern. Gibt Hinweise zurück."""
+    notes = []
+    app.FileOpenEx(str(path), False)
+    proj = app.ActiveProject
+    try:
+        app.OutlineShowAllTasks()
+        field_ids: dict[str, int] = {}
+        failed_field, failed_color = [], []
+        for ch in changes:
+            try:
+                task = proj.Tasks.UniqueID(ch.unique_id)
+            except Exception:  # noqa: BLE001
+                task = None
+            if task is None:
+                failed_field.append(ch.name)
+                continue
+            if ch.field:
+                try:
+                    fid = field_ids.setdefault(ch.field, app.FieldNameToFieldConstant(ch.field, PJ_TASK))
+                    task.SetField(fid, ch.value or "")
+                except Exception:  # noqa: BLE001
+                    failed_field.append(ch.name)
+            if ch.color:
+                try:
+                    app.EditGoTo(ID=int(task.ID))
+                    app.SelectTaskField(Row=0, Column="Name", RowRelative=True)
+                    app.Font32Ex(CellColor=_rgb(ch.color))
+                except Exception:  # noqa: BLE001
+                    failed_color.append(ch.name)
+        if failed_field:
+            notes.append(f"{path.name}: task status bei {len(failed_field)} Vorgängen nicht geändert "
+                         f"(z. B. {failed_field[:3]})")
+        if failed_color:
+            notes.append(f"{path.name}: Farbmarkierung bei {len(failed_color)} Vorgängen fehlgeschlagen "
+                         f"(Filter/Gruppierung in der Ansicht? z. B. {failed_color[:3]})")
+        app.FileSave()
+    finally:
+        try:
+            proj.Activate()
+            app.FileCloseEx(PJ_DO_NOT_SAVE)
+        except Exception:  # noqa: BLE001
+            pass
+    return notes
+
+
+def build_master(app, master_path: Path, template_path: Path, subprojects, root_name: str,
+                 table: str = "Eingabe") -> list[str]:
+    """Master aus dem Template anlegen und Eingabedateien als verknüpfte Unterprojekte einfügen.
+
+    ``subprojects``: [(Pfad, Suffix)] in Einfügereihenfolge.
     """
+    notes = []
+    app.FileOpenEx(str(template_path), True)
+    app.FileSaveAs(str(master_path), PJ_MPP)
+    master = app.ActiveProject
+    try:
+        app.OptionsViewEx(DisplayProjectSummaryTask=True)
+    except Exception:  # noqa: BLE001
+        pass
+    # Platzhaltervorgänge des Templates entfernen; Zeile 0 = Projektsammelvorgang
+    for i in range(master.Tasks.Count, 0, -1):
+        t = master.Tasks(i)
+        if t is not None:
+            t.Delete()
+    master.ProjectSummaryTask.Name = root_name
+    try:
+        master.BuiltinDocumentProperties("Title").Value = root_name
+    except Exception:  # noqa: BLE001
+        pass
+
+    # Unterprojekte einzeln einfügen (Reihenfolge = Suffix). Eingeklappt eingefügt belegt jedes
+    # Unterprojekt genau eine Zeile -> das nächste kommt in Zeile n (erste freie Zeile).
+    for n, (path, _suffix) in enumerate(subprojects, start=1):
+        app.SelectRow(Row=n, RowRelative=False)
+        app.ConsolidateProjects(Filenames=str(path), NewWindow=False, AttachToSources=True,
+                                HideSubtasks=True)
+
+    # PSP-Code der eingefügten Zeilen = Dateisuffix
+    by_name = {Path(p).name.lower(): s for p, s in subprojects}
+    found = 0
+    for i in range(1, master.Subprojects.Count + 1):
+        sp = master.Subprojects(i)
+        suffix = by_name.get(Path(str(sp.Path)).name.lower())
+        if suffix is None:
+            continue
+        found += 1
+        summary = sp.InsertedProjectSummary
+        if str(summary.WBS) != str(suffix):
+            try:
+                summary.WBS = str(suffix)
+            except Exception:  # noqa: BLE001
+                notes.append(f"PSP-Code von '{summary.Name}' ist {summary.WBS}, Suffix {suffix} "
+                             "ließ sich nicht setzen (PSP-Code-Maske?)")
+    if found != len(subprojects):
+        raise MppWriteError(f"Nur {found} von {len(subprojects)} Unterprojekten eingefügt")
+
+    try:
+        app.TableApply(table)
+    except Exception:  # noqa: BLE001
+        notes.append(f"Tabelle '{table}' konnte nicht angewendet werden")
+    app.OutlineShowAllTasks()
+    app.FileSave()
+    return notes
+
+
+def write_master_with_subprojects(master_path, template_path, subprojects, changes, root_name,
+                                  out_dir, visible: bool = False) -> tuple[Path, Path, list[str]]:
+    """Kompletter COM-Lauf. Gibt (Master, Sicherungsordner, Hinweise) zurück."""
     if not is_available():
         raise MppWriteError("MS-Project-Automatisierung nicht verfügbar (benötigt Windows, MS Project und pywin32).")
     import pythoncom
     import win32com.client
 
-    xml_path, mpp_path, template_path = (Path(p).resolve() for p in (xml_path, mpp_path, template_path))
-    if mpp_path.exists():
-        mpp_path.unlink()  # sonst fragt MS Project nach Überschreiben
+    master_path, template_path = Path(master_path).resolve(), Path(template_path).resolve()
+    inputs = [Path(p).resolve() for p in changes] + [Path(p).resolve() for p, _ in subprojects]
+    inputs = list(dict.fromkeys(inputs))
+    backup = backup_inputs(inputs, Path(out_dir))
+    if master_path.exists():
+        master_path.unlink()  # sonst fragt MS Project nach Überschreiben
 
     pythoncom.CoInitialize()
     app = win32com.client.Dispatch("MSProject.Application")
@@ -69,84 +182,29 @@ def xml_to_mpp(xml_path: str | Path, mpp_path: str | Path, template_path: str | 
     app.DisplayAlerts = False
     if not was_running:
         app.Visible = visible
-    opened = []
+    notes: list[str] = []
     try:
-        # 1) Template schreibgeschützt öffnen (Quelle für Organizer)
-        tpl = _find_project(app, template_path)
-        if tpl is None:
-            app.FileOpenEx(str(template_path), True)
-            tpl = app.ActiveProject
-            opened.append(tpl)
-        tpl_name = str(tpl.Name)
-
-        # 2) XML öffnen und sofort als .mpp speichern (Ziel für Organizer)
-        app.FileOpenEx(str(xml_path))
-        master = app.ActiveProject
-        opened.append(master)
-        # Zeile 0 (Projektsammelvorgang) einblenden und PSP-Codes explizit setzen
-        try:
-            app.OptionsViewEx(DisplayProjectSummaryTask=True)
-        except Exception:  # noqa: BLE001
-            pass
-        if wbs:
-            failed = []
-            for i in range(1, master.Tasks.Count + 1):
-                t = master.Tasks(i)
-                if t is None or int(t.ID) not in wbs:
-                    continue
-                if str(t.WBS) != wbs[int(t.ID)]:
-                    try:
-                        t.WBS = wbs[int(t.ID)]
-                    except Exception:  # noqa: BLE001
-                        failed.append(int(t.ID))
-            if failed:
-                raise MppWriteError(f"PSP-Code konnte für {len(failed)} Vorgänge nicht gesetzt werden "
-                                    f"(Nr. {failed[:10]} …) – PSP-Code-Maske im Template prüfen")
-        app.FileSaveAs(str(mpp_path), PJ_MPP)
-        master_name = str(app.ActiveProject.Name)
-
-        # 3) Tabellen und Ansichten aus dem Template übernehmen
-        for t in tables:
-            if not app.OrganizerMoveItem(PJ_TABLES, tpl_name, master_name, t, True):
-                raise MppWriteError(f"Tabelle '{t}' konnte nicht aus dem Template übernommen werden")
-        for v in views:
-            app.OrganizerMoveItem(PJ_VIEWS, tpl_name, master_name, v, True)
-
-        # 4) Ansicht/Tabelle aktivieren und speichern
-        master.Activate()
-        if apply_view:
-            app.ViewApply(apply_view)
-        if apply_table:
-            app.TableApply(apply_table)
-
-        # 5) Markierungen: Zelle Vorgangsname (Spalte task-ID) farbig hinterlegen
-        if highlight:
-            app.OutlineShowAllTasks()
-            failed = []
-            for (r, g, b), ids in highlight.items():
-                cell_color = r + g * 256 + b * 65536  # VBA-RGB als Long
-                for tid in ids:
-                    try:
-                        app.EditGoTo(ID=int(tid))
-                        app.SelectTaskField(Row=0, Column="Name", RowRelative=True)
-                        app.Font32Ex(CellColor=cell_color)
-                    except Exception:  # noqa: BLE001
-                        failed.append(int(tid))
-            if failed:
-                raise MppWriteError(f"Farbmarkierung für Nr. {failed[:10]} fehlgeschlagen")
-        app.FileSave()
-        return mpp_path
+        for path, file_changes in changes.items():
+            notes += apply_source_changes(app, Path(path).resolve(), file_changes)
+        notes += build_master(app, master_path, template_path,
+                              [(Path(p).resolve(), s) for p, s in subprojects], root_name)
+        return master_path, backup, notes
     except MppWriteError:
         raise
     except Exception as exc:  # noqa: BLE001 – COM-Fehler verständlich weiterreichen
-        raise MppWriteError(f"MS Project meldet einen Fehler: {exc}") from exc
+        raise MppWriteError(f"MS Project meldet einen Fehler: {exc} – Eingabedateien gesichert in {backup}") from exc
     finally:
-        for p in reversed(opened):
+        if was_running:  # nur das selbst geöffnete Master-Fenster schließen
             try:
-                p.Activate()
-                app.FileCloseEx(0)  # pjDoNotSave – gespeichert wurde oben explizit
+                if str(app.ActiveProject.FullName).lower() == str(master_path).lower():
+                    app.FileCloseEx(PJ_DO_NOT_SAVE)
             except Exception:  # noqa: BLE001
                 pass
+        for _ in range(app.Projects.Count if not was_running else 0):
+            try:
+                app.FileCloseEx(PJ_DO_NOT_SAVE)
+            except Exception:  # noqa: BLE001
+                break
         app.DisplayAlerts = old_alerts
         if not was_running:
             try:
