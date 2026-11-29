@@ -8,6 +8,7 @@ Beispiele:
   python -m mpptool.main report --out output/review.pptx        # alle Snapshots
   python -m mpptool.main report --ids 3 4 --out output/review.pdf
   python -m mpptool.main gui
+  python -m mpptool.main customer-timeline PR_123_01.mpp PR_123_02.mpp -d output
 """
 from __future__ import annotations
 
@@ -97,7 +98,12 @@ def cmd_report(args) -> int:
 
 def cmd_gui(args) -> int:
     from .gui.app import run
-    return run(db_path=args.db)
+    return run(db_path=args.db, feature=args.feature)
+
+
+def cmd_customer_timeline(args) -> int:
+    from .customer_timeline.__main__ import main as ct_main
+    return ct_main(args.ct_args)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -137,8 +143,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--bis", help="Master Timeline bis (Datum in der End-KW, YYYY-MM-DD; Standard: Planende)")
     s.set_defaults(func=cmd_report)
 
-    s = sub.add_parser("gui", help="Desktop-Oberfläche starten")
+    s = sub.add_parser("gui", help="Desktop-Oberfläche starten (Startfenster mit Feature-Auswahl)")
+    s.add_argument("--feature", choices=["timeline", "customer-timeline"],
+                   help="direkt in ein Feature springen, ohne Startfenster")
     s.set_defaults(func=cmd_gui)
+
+    s = sub.add_parser("customer-timeline", add_help=False,
+                       help="Master Customer Timeline aus mehreren .mpp erstellen (Optionen: customer-timeline -h)")
+    s.add_argument("ct_args", nargs=argparse.REMAINDER)
+    s.set_defaults(func=cmd_customer_timeline)
     return p
 
 

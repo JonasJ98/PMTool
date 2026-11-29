@@ -23,9 +23,11 @@ $mpxjLib = python -c "import mpxj, os; print(os.path.join(os.path.dirname(mpxj._
 $mode = if ($OneFile) { "--onefile" } else { "--onedir" }
 python -m PyInstaller --noconfirm --clean --windowed $mode --name mpptool-gui `
     --add-data "$mpxjLib;mpxj/lib" `
+    --add-data "mpptool\customer_timeline\template;mpptool\customer_timeline\template" `
     --collect-submodules mpxj --collect-submodules jpype `
     --hidden-import matplotlib.backends.backend_qtagg `
     --hidden-import matplotlib.backends.backend_pdf `
+    --hidden-import win32com.client --hidden-import pythoncom `
     launcher.py
 
 $dist = Join-Path $PSScriptRoot "dist\mpptool-gui"

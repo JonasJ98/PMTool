@@ -1,17 +1,20 @@
-"""Einstiegspunkt der Desktop-Anwendung."""
+"""Einstiegspunkt der Desktop-Anwendung: Startfenster mit Feature-Auswahl."""
 from __future__ import annotations
 
 import sys
 
 
-def run(db_path: str | None = None) -> int:
+def run(db_path: str | None = None, feature: str | None = None) -> int:
+    """GUI starten. ``feature`` (z. B. ``"timeline"``, ``"customer-timeline"``) öffnet direkt ein Feature."""
     from PySide6.QtWidgets import QApplication
 
-    from .main_window import MainWindow
+    from .launcher import LauncherWindow
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("MPP-Auswertungstool")
-    win = MainWindow(db_path=db_path)
+    win = LauncherWindow(db_path=db_path)
+    if feature:
+        win.open_feature(feature.replace("-", "_"))
     win.show()
     return app.exec()
 

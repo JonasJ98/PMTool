@@ -24,7 +24,17 @@ python -m mpptool.main report --out output\review.pptx
 python -m pytest                      # Tests
 ```
 
-Ablauf in der Oberfläche: **1. Input** (Datei importieren oder Demo-Daten) →
+Beim Start erscheint eine **Feature-Auswahl**:
+
+- **Master Timeline / PJM-Review** – wöchentliche Auswertung (Ablauf unten)
+- **Master Customer Timeline** – mehrere .mpp-Dateien eines Projekts zu
+  `PR_<Projektnummer>_MASTER_customer-timeline.mpp` zusammenführen (Spalten und Layout
+  aus dem Template; Details unten)
+
+Über „← Feature-Auswahl“ geht es zurück; `python -m mpptool.main gui --feature customer-timeline`
+öffnet ein Feature direkt.
+
+Ablauf PJM-Review: **1. Input** (Datei importieren oder Demo-Daten) →
 **2. Vergleichsauswahl** (Snapshots ankreuzen; der jüngste ist „aktuell“, der
 davor „Vorwoche“; dazu Projektname, Auswertungsdatum, Zeitraum der Master Timeline
 KW von–bis und Ressourcengruppen) → **3. Vorschau** (Kopfzeile mit Projekt,
@@ -44,6 +54,22 @@ python -m mpptool.main demo-files .\demo     # Demo-Stände als MSPDI-XML (Maste
 python -m mpptool.inspect_fields Plan.mpp     # belegte Textfelder / Ressourcengruppen anzeigen
 ```
 
+## Master Customer Timeline
+
+Eigenständiges Feature neben dem PJM-Review (keine gemeinsame Datenbank).
+
+```powershell
+python -m mpptool.main customer-timeline PR_2618946_01.mpp PR_2618946_02.mpp -d output
+python -m mpptool.main customer-timeline -h          # alle Optionen (--xlsx, --nur-kundenplan …)
+```
+
+- Spalten (Feldname + Spaltentitel) kommen aus der Tabelle „Eingabe“ des Templates
+  `mpptool/customer_timeline/template/PR_xxxxxxx_MASTER_customer-timeline.mpp`.
+- Alle Eingabedateien müssen dieselbe Projektnummer haben, sonst Abbruch mit Liste der gelesenen Nummern.
+- Zeile 0 = `MASTER_customer-timeline`; je Datei ein Block, PSP-Code = Dateisuffix (`_05` → `5`).
+- Farbmarkierung nur in Spalte task-ID; task status nur bei Einzelaufgaben.
+- Die .mpp schreibt MS Project per COM (`pywin32`); ohne MS Project entsteht eine .xml mit Hinweis.
+
 ## Aufbau
 
 | Modul | Aufgabe |
@@ -56,7 +82,8 @@ python -m mpptool.inspect_fields Plan.mpp     # belegte Textfelder / Ressourceng
 | `mpptool/charts.py` | matplotlib-Diagramme (Vorschau und Export identisch) |
 | `mpptool/report.py` | `build_review`, `export_pptx`, `export_pdf` |
 | `mpptool/demo_data.py` | synthetischer 6-Wochen-Verlauf, auch als MSPDI-Dateien |
-| `mpptool/gui/` | PySide6-Oberfläche |
+| `mpptool/gui/` | PySide6-Oberfläche: `launcher.py` (Feature-Auswahl), `main_window.py` (PJM-Review), `customer_timeline_page.py` |
+| `mpptool/customer_timeline/` | Master Customer Timeline: Template-Spalten, Zusammenführen, Projektnummer-Prüfung, MSPDI/XLSX, .mpp per COM |
 | `mpptool/main.py` | CLI |
 | `build.ps1` | PyInstaller-Build für den Packaging-/Antivirus-Test (ADR-001) |
 

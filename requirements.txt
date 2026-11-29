@@ -3,4 +3,6 @@ JPype1>=1.5
 python-pptx>=1.0
 matplotlib>=3.8
 PySide6>=6.6
+openpyxl>=3.1
+pywin32>=306; sys_platform == "win32"
 pytest>=8
