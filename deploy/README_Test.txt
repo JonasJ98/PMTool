@@ -31,6 +31,9 @@ Inhalt
 
 3. Anwendung starten
 ---------------------------------------------------------------------
+  0. Empfohlen: den ganzen Versionsordner zuerst lokal auf den eigenen
+     Rechner kopieren (z. B. Desktop) und von dort starten – vom Netzlaufwerk
+     aus ist es langsamer.
   1. "MPP-Tool starten.cmd" doppelklicken.
   2. Beim ERSTEN Start wird die Anwendung einmalig auf den eigenen Rechner
      kopiert (nach %LOCALAPPDATA%\mpptool\app, ca. 260 MB). Das dauert je
@@ -109,7 +112,8 @@ Inhalt
 
 5. Feature: Master Timeline / PJM-Review
 ---------------------------------------------------------------------
-  Das bisherige Tool zur wöchentlichen Auswertung:
+  Auswertung von .mpp-Dateien: Statusübersicht, Timeline, Auswertung je
+  Ressourcengruppe und Kalenderwoche, Export als PowerPoint/PDF.
     1. Input: "MS-Project-Datei importieren…" (oder "Demo-Daten" zum Ausprobieren)
     2. Vergleichsauswahl: Snapshots ankreuzen (jüngster = aktuell,
        davor = Vorwoche), Projektname, Auswertungsdatum, KW-Bereich,
@@ -157,7 +161,8 @@ Inhalt
 
 8. Rückmeldung zum Test
 ---------------------------------------------------------------------
-  Bitte an Jonas Adolf, mit:
+  Das ist eine Testversion. Bitte per Mail an Jonas Adolf (Screenshots und
+  Fehlermeldungen gern anhängen), mit:
     - Testversion (Ordnername) und Feature
     - was wurde geklickt, welche Dateien wurden verwendet
     - Text aus dem Feld "Protokoll" bzw. der Fehlermeldung
@@ -165,6 +170,9 @@ Inhalt
     - ggf. Screenshot
 
   Besonders wichtig in diesem Test:
+    - Startet das Tool ohne Probleme (oder meldet sich der Virenscanner)?
+    - Stimmen Spalten, PSP-Codes, Farbmarkierungen und task status?
+    - Was fehlt oder ist unklar?
     - Entsteht die .mpp mit MS Project korrekt (Unterprojekte, PSP-Codes,
       Farben, task status, Tabelle "Eingabe")?
     - Startet die Anwendung ohne Antivirus-/Endpoint-Meldung?
